@@ -1,0 +1,84 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ══════════════════════════════════════════════
+    // Fonctions utilitaires
+    // ══════════════════════════════════════════════
+
+    /// Vérifie si l'utilisateur est authentifié.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    /// Vérifie si l'utilisateur est le propriétaire du document.
+    function isOwner(uid) {
+      return request.auth.uid == uid;
+    }
+
+    /// Vérifie si l'utilisateur est administrateur.
+    function isAdmin() {
+      return isAuthenticated() &&
+        get(/databases/$(database)/documents/accounts/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // ══════════════════════════════════════════════
+    // Comptes clients
+    // ══════════════════════════════════════════════
+
+    match /accounts/{uid} {
+      // Lecture : propriétaire du compte OU admin
+      allow read: if isAuthenticated() && (isOwner(uid) || isAdmin());
+
+      // Création : uniquement via Firebase Auth (backend)
+      allow create: if isAuthenticated() && isOwner(uid);
+
+      // Mise à jour : admin uniquement (pour suspension/réactivation)
+      // Ou le système (pour les mises à jour de solde via transactions)
+      allow update: if isAuthenticated() && (isAdmin() || isOwner(uid));
+
+      // Suppression : admin uniquement
+      allow delete: if isAdmin();
+    }
+
+    // ══════════════════════════════════════════════
+    // Transactions
+    // ══════════════════════════════════════════════
+
+    match /transactions/{transactionId} {
+      // Lecture : participants de la transaction OU admin
+      allow read: if isAuthenticated() && (
+        resource.data.senderUid == request.auth.uid ||
+        resource.data.receiverUid == request.auth.uid ||
+        isAdmin()
+      );
+
+      // Création : utilisateur authentifié (vérifications côté service)
+      allow create: if isAuthenticated() &&
+        request.resource.data.senderUid == request.auth.uid;
+
+      // Pas de modification ni suppression des transactions
+      allow update, delete: if false;
+    }
+
+    // ══════════════════════════════════════════════
+    // Notifications
+    // ══════════════════════════════════════════════
+
+    match /notifications/{notificationId} {
+      // Lecture : propriétaire de la notification
+      allow read: if isAuthenticated() &&
+        resource.data.userId == request.auth.uid;
+
+      // Création : système (utilisateur authentifié)
+      allow create: if isAuthenticated();
+
+      // Mise à jour : propriétaire uniquement (marquer comme lu)
+      allow update: if isAuthenticated() &&
+        resource.data.userId == request.auth.uid;
+
+      // Pas de suppression
+      allow delete: if false;
+    }
+  }
+}
